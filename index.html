@@ -1,25 +1,233 @@
 <!DOCTYPE html>
-<html>
-<head>
-  <title>Flee the Beast</title>
-  <style>
-    body { background: #0a0a0f; color: white; text-align: center; font-family: Arial; }
-    h1 { font-size: 50px; color: red; }
-    button { font-size: 22px; padding: 18px; margin: 8px; }
-  </style>
-</head>
-<body>
-  <h1>FLEE THE BEAST</h1>
-  <p>1 Beast. 4 Survivors. Hack 3 computers. Escape.</p>
-  <h2>Vote for a map</h2>
-  <button onclick="vote('Shopping Centre')">Shopping Centre</button>
-  <button onclick="vote('Zoo')">Zoo</button>
-  <button onclick="vote('Facility')">Facility</button>
-  <p id="result"></p>
-  <script>
-    function vote(map) {
-      document.getElementById("result").innerText = "You voted for " + map;
-    }
-  </script>
-</body>
-</html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flee the Beast</title>
+<style>
+body{background:#0a0a0f;color:#fff;text-align:center;font-family:Arial;margin:0}
+h1{color:red;margin:8px}button{font-size:20px;padding:14px;margin:6px}
+canvas{background:#ddd;max-width:96vw;touch-action:none}
+#msg{font-size:20px;min-height:28px}
+</style></head><body>
+<h1>FLEE THE BEAST</h1>
+<div id="menu">
+<p>Hack 3 computers. Open an exit. Don't get caught.</p>
+<button onclick="start('Shopping Centre')">Shopping Centre</button>
+<button onclick="start('Zoo')">Zoo</button>
+<button onclick="start('Facility')">Facility</button>
+<p>Move: WASD / arrows / drag<br>
+Hold E or HOLD: hack, hide, open doors (12 seconds)<br>
+Space or JUMP: jump through broken windows</p>
+</div>
+<div id="msg"></div>
+<canvas id="game" width="800" height="520" style="display:none"></canvas><br>
+<button id="hold" style="display:none">HOLD</button>
+<button id="jump" style="display:none">JUMP WINDOW</button>
+
+<script>
+const c=document.getElementById('game'),x=c.getContext('2d');
+let keys={},hold=false,playing=false,lastBeat=0,audio,mapName='';
+let player,beast,people,computers,exits,lockers,walls,windows,doors;
+let hacked,exitProgress,hidden,jumpCooldown=0;
+
+function makeWalls(){
+ let w=[];
+ for(let r=0;r<3;r++)for(let col=0;col<4;col++)
+  w.push({x:90+col*180,y:90+r*130,w:110,h:35});
+ return w;
+}
+function start(map){
+ mapName=map;
+ document.getElementById('menu').style.display='none';
+ c.style.display='block';
+ document.getElementById('hold').style.display='inline-block';
+ document.getElementById('jump').style.display='inline-block';
+ audio=new (window.AudioContext||window.webkitAudioContext)();
+
+ player={x:60,y:460,r:14,speed:3.2};
+ beast={x:740,y:60,r:17,speed:2.55,state:'wander',timer:0,tx:400,ty:260};
+ people=[0,1,2].map(i=>({x:150+i*220,y:470,r:13,tx:400,ty:200,timer:0,alive:true,
+  color:['green','orange','purple'][i]}));
+
+ computers=[{x:120,y:60},{x:400,y:230},{x:690,y:440}]
+  .map(p=>({...p,done:false,progress:0}));
+ exits=[{x:20,y:250},{x:780,y:250}];
+ lockers=[{x:40,y:40},{x:740,y:470},{x:400,y:40}];
+ walls=makeWalls();
+
+ // Broken windows come in pairs. Jump in one, come out the other.
+ windows=[
+  {x:250,y:105,pair:1},{x:250,y:235,pair:0},
+  {x:610,y:235,pair:3},{x:610,y:365,pair:2},
+  {x:70,y:365,pair:5},{x:730,y:105,pair:4}
+ ];
+
+ // Extra doors. Every door takes 12 seconds to open.
+ doors=[
+  {x:385,y:85,w:30,h:70,open:false,progress:0},
+  {x:385,y:345,w:30,h:70,open:false,progress:0},
+  {x:205,y:215,w:30,h:70,open:false,progress:0},
+  {x:565,y:215,w:30,h:70,open:false,progress:0}
+ ];
+
+ hacked=0;exitProgress=0;hidden=false;playing=true;
+ msg(map+': Hack 3 computers!');
+ requestAnimationFrame(loop);
+}
+function msg(t){document.getElementById('msg').innerText=t}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function allWalls(){return walls.concat(doors.filter(d=>!d.open))}
+function move(e,dx,dy){
+ e.x+=dx;e.y+=dy;
+ e.x=Math.max(e.r,Math.min(800-e.r,e.x));
+ e.y=Math.max(e.r,Math.min(520-e.r,e.y));
+ for(let w of allWalls()){
+  if(e.x>w.x-e.r&&e.x<w.x+w.w+e.r&&e.y>w.y-e.r&&e.y<w.y+w.h+e.r){
+   e.x-=dx;e.y-=dy;
+  }
+ }
+}
+function toward(e,t,speed){
+ let d=dist(e,t);if(d>2)move(e,(t.x-e.x)/d*speed,(t.y-e.y)/d*speed);
+}
+function tryJump(){
+ if(jumpCooldown>0||hidden)return;
+ for(let w of windows){
+  if(dist(player,w)<42){
+   let other=windows[w.pair];
+   player.x=other.x;player.y=other.y+35;
+   jumpCooldown=60;msg('You jumped through a broken window!');
+   return;
+  }
+ }
+}
+function beat(d){
+ if(d>300)return;
+ if(Date.now()-lastBeat>250+d*2){
+  lastBeat=Date.now();
+  let o=audio.createOscillator(),g=audio.createGain();
+  o.frequency.value=55;g.gain.value=.35;
+  o.connect(g);g.connect(audio.destination);
+  o.start();o.stop(audio.currentTime+.13);
+ }
+}
+function loop(){
+ if(!playing)return;
+ jumpCooldown--;
+ let interacting=keys['e']||hold;
+ hidden=interacting&&lockers.some(l=>dist(player,l)<35);
+ if(keys[' '])tryJump();
+
+ if(!hidden){
+  let dx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+  let dy=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+  if(dx||dy){let d=Math.hypot(dx,dy);move(player,dx/d*player.speed,dy/d*player.speed)}
+ }
+
+ for(let p of people){if(!p.alive)continue;
+  if(dist(p,beast)<150)toward(p,{x:p.x+(p.x-beast.x),y:p.y+(p.y-beast.y)},2.4);
+  else{p.timer--;if(p.timer<=0){p.tx=Math.random()*760+20;p.ty=Math.random()*480+20;p.timer=180}
+   toward(p,{x:p.tx,y:p.ty},1.4)}
+  if(dist(p,beast)<28){p.alive=false;msg('The Beast caught someone!')}
+ }
+
+ beast.timer--;
+ if(beast.timer<=0){
+  beast.state=Math.random()<.65?'chase':'wander';beast.timer=300;
+  beast.tx=Math.random()*760+20;beast.ty=Math.random()*480+20;
+ }
+ let targets=people.filter(p=>p.alive);
+ if(!hidden)targets.push(player);
+ let nearest=targets.sort((a,b)=>dist(beast,a)-dist(beast,b))[0];
+ if(beast.state==='chase'&&nearest)toward(beast,nearest,beast.speed);
+ else toward(beast,{x:beast.tx,y:beast.ty},1.7);
+
+ beat(dist(player,beast));
+ if(!hidden&&dist(player,beast)<30){playing=false;msg('CAUGHT! Refresh to play again.')}
+
+ if(interacting&&!hidden){
+  for(let comp of computers){
+   if(!comp.done&&dist(player,comp)<45){
+    comp.progress+=1/240;
+    msg('Hacking... '+Math.floor(comp.progress*100)+'%');
+    if(comp.progress>=1){comp.done=true;hacked++;
+     msg(hacked>=3?'All computers hacked! Open an exit!':'Computer hacked! '+hacked+'/3')}
+   }
+  }
+  // Side doors: 12 seconds
+  for(let d of doors){
+   if(!d.open&&dist(player,{x:d.x+15,y:d.y+35})<55){
+    d.progress+=1/720;
+    msg('Opening door... '+Math.ceil(12-d.progress*12)+' seconds');
+    if(d.progress>=1){d.open=true;msg('Door open!')}
+   }
+  }
+  // Exit doors: 12 seconds
+  if(hacked>=3&&exits.some(e=>dist(player,e)<45)){
+   exitProgress+=1/720;
+   msg('Opening exit... '+Math.ceil(12-exitProgress*12)+' seconds');
+   if(exitProgress>=1){playing=false;msg('YOU ESCAPED!')}
+  }
+ }else{
+  exitProgress=0;
+  for(let d of doors)if(!d.open)d.progress=0;
+ }
+
+ draw();requestAnimationFrame(loop);
+}
+function draw(){
+ let floor=mapName==='Zoo'?'#b9e7a8':mapName==='Facility'?'#9aa3ad':'#e8e8e8';
+ let wall=mapName==='Zoo'?'#4e7a3a':mapName==='Facility'?'#455a64':'#795548';
+ x.fillStyle=floor;x.fillRect(0,0,800,520);
+ x.fillStyle=mapName==='Facility'?'#fff':'#222';
+ x.font='bold 24px Arial';x.fillText(mapName.toUpperCase(),300,30);
+
+ for(let w of walls){x.fillStyle=wall;x.fillRect(w.x,w.y,w.w,w.h);
+  x.fillStyle=mapName==='Shopping Centre'?'#ffeb3b':'#cfd8dc';
+  for(let i=0;i<5;i++)x.fillRect(w.x+8+i*21,w.y+7,14,20)}
+
+ for(let d of doors){if(d.open)continue;
+  x.fillStyle='#5d4037';x.fillRect(d.x,d.y,d.w,d.h);
+  x.fillStyle='#ffd54f';x.beginPath();x.arc(d.x+22,d.y+35,4,0,7);x.fill();
+  x.fillStyle='#fff';x.font='9px Arial';x.fillText('12s',d.x+5,d.y+15);
+ }
+
+ for(let w of windows){
+  x.fillStyle='#b3e5fc';x.fillRect(w.x-24,w.y-18,48,36);
+  x.strokeStyle='#fff';x.lineWidth=3;x.strokeRect(w.x-24,w.y-18,48,36);
+  x.beginPath();x.moveTo(w.x-24,w.y-18);x.lineTo(w.x,w.y);
+  x.lineTo(w.x+24,w.y-18);x.moveTo(w.x,w.y);x.lineTo(w.x-10,w.y+18);x.stroke();
+ }
+
+ for(let l of lockers){x.fillStyle='#607d8b';x.fillRect(l.x-16,l.y-22,32,44);
+  x.fillStyle='#fff';x.font='10px Arial';x.fillText('LOCKER',l.x-15,l.y)}
+ for(let comp of computers){x.fillStyle=comp.done?'green':'black';
+  x.fillRect(comp.x-18,comp.y-14,36,28);x.fillStyle='#0f0';
+  x.font='12px Arial';x.fillText(comp.done?'DONE':'PC',comp.x-12,comp.y+4)}
+ if(hacked>=3)for(let e of exits){x.fillStyle='green';x.fillRect(e.x-18,e.y-35,36,70);
+  x.fillStyle='#fff';x.fillText('EXIT',e.x-15,e.y)}
+
+ for(let p of people)if(p.alive)circle(p,p.color);
+ if(!hidden)circle(player,'blue');
+ circle(beast,'red');
+ x.strokeStyle='brown';x.lineWidth=7;x.beginPath();
+ x.moveTo(beast.x+12,beast.y);x.lineTo(beast.x+34,beast.y-24);x.stroke();
+ x.fillStyle='gray';x.fillRect(beast.x+22,beast.y-38,28,18);
+ x.fillStyle='#fff';x.font='bold 12px Arial';x.fillText('BEAST',beast.x-18,beast.y-24);
+}
+function circle(e,col){x.fillStyle=col;x.beginPath();x.arc(e.x,e.y,e.r,0,7);x.fill();
+ x.fillStyle='#ffcc99';x.beginPath();x.arc(e.x,e.y-5,8,0,7);x.fill()}
+
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let hb=document.getElementById('hold');
+hb.onpointerdown=()=>hold=true;hb.onpointerup=hb.onpointerleave=()=>hold=false;
+document.getElementById('jump').onclick=tryJump;
+let dragging=false;
+c.onpointerdown=e=>{dragging=true;drag(e)};
+c.onpointermove=e=>{if(dragging)drag(e)};
+c.onpointerup=()=>dragging=false;
+function drag(e){
+ let r=c.getBoundingClientRect();
+ toward(player,{x:(e.clientX-r.left)*800/r.width,
+                y:(e.clientY-r.top)*520/r.height},player.speed);
+}
+</script></body></html>
