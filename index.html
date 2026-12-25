@@ -1,1 +1,25 @@
-
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Flee the Beast</title>
+  <style>
+    body { background: #0a0a0f; color: white; text-align: center; font-family: Arial; }
+    h1 { font-size: 50px; color: red; }
+    button { font-size: 22px; padding: 18px; margin: 8px; }
+  </style>
+</head>
+<body>
+  <h1>FLEE THE BEAST</h1>
+  <p>1 Beast. 4 Survivors. Hack 3 computers. Escape.</p>
+  <h2>Vote for a map</h2>
+  <button onclick="vote('Shopping Centre')">Shopping Centre</button>
+  <button onclick="vote('Zoo')">Zoo</button>
+  <button onclick="vote('Facility')">Facility</button>
+  <p id="result"></p>
+  <script>
+    function vote(map) {
+      document.getElementById("result").innerText = "You voted for " + map;
+    }
+  </script>
+</body>
+</html>
